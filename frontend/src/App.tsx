@@ -2,17 +2,16 @@ import { useState } from 'react';
 import { FileUpload } from './components/FileUpload';
 import { ReportTable } from './components/ReportTable';
 import { DownloadPdfButton } from './components/DownloadPdfButton';
+import { ErrorDisplay, type ErrorState } from './components/ErrorDisplay';
 import { uploadCsv, ApiError } from './services/api';
-import type { VatReportResponse, ValidationError } from './types/report';
+import type { VatReportResponse } from './types/report';
 import './App.css';
 
 type AppState =
   | { phase: 'idle' }
   | { phase: 'loading' }
   | { phase: 'success'; report: VatReportResponse }
-  | { phase: 'error-file'; message: string }
-  | { phase: 'error-validation'; errors: ValidationError[] }
-  | { phase: 'error-server'; message: string };
+  | ErrorState;
 
 export default function App() {
   const [state, setState] = useState<AppState>({ phase: 'idle' });
@@ -54,6 +53,10 @@ export default function App() {
   }
 
   const isLoading = state.phase === 'loading';
+  const isErrorState =
+    state.phase === 'error-file' ||
+    state.phase === 'error-validation' ||
+    state.phase === 'error-server';
 
   return (
     <div className="app">
@@ -65,30 +68,7 @@ export default function App() {
       <main className="app-main">
         <FileUpload onUpload={handleUpload} isLoading={isLoading} />
 
-        {state.phase === 'error-file' && (
-          <div className="alert alert--error" role="alert">
-            <strong>Invalid file:</strong> {state.message}
-          </div>
-        )}
-
-        {state.phase === 'error-server' && (
-          <div className="alert alert--error" role="alert">
-            <strong>Server error:</strong> {state.message}
-          </div>
-        )}
-
-        {state.phase === 'error-validation' && (
-          <div className="alert alert--error" role="alert">
-            <strong>Validation errors found in your file:</strong>
-            <ul className="error-list">
-              {state.errors.map((e, i) => (
-                <li key={i}>
-                  Row {e.row} &mdash; <em>{e.field}</em>: {e.message}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        {isErrorState && <ErrorDisplay state={state as ErrorState} />}
 
         {state.phase === 'success' && (
           <>

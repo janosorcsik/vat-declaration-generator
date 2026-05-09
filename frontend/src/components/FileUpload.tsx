@@ -1,31 +1,22 @@
 import { useRef, useState, type DragEvent, type ChangeEvent } from 'react';
+import { validateFile } from '../utils/fileValidation';
 
 interface FileUploadProps {
   onUpload: (file: File) => void;
   isLoading: boolean;
 }
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
-
 export function FileUpload({ onUpload, isLoading }: FileUploadProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  function validateAndSubmit(file: File) {
-    setClientError(null);
-
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      setClientError('Only .csv files are accepted.');
-      return;
+  function handleFile(file: File) {
+    const error = validateFile(file);
+    setClientError(error);
+    if (!error) {
+      onUpload(file);
     }
-
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setClientError('File size must not exceed 5 MB.');
-      return;
-    }
-
-    onUpload(file);
   }
 
   function handleDragOver(e: DragEvent<HTMLDivElement>) {
@@ -42,12 +33,12 @@ export function FileUpload({ onUpload, isLoading }: FileUploadProps) {
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files[0];
-    if (file) validateAndSubmit(file);
+    if (file) handleFile(file);
   }
 
   function handleChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (file) validateAndSubmit(file);
+    if (file) handleFile(file);
     // Reset input so the same file can be re-uploaded after fixing errors
     e.target.value = '';
   }

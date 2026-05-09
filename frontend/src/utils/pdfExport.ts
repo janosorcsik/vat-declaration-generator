@@ -1,13 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { VatReportResponse } from '../types/report';
-
-function formatAmount(value: number): string {
-  return value.toLocaleString('hu-HU', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
+import { formatHuf, formatVatRate } from './formatters';
 
 export function exportReportAsPdf(report: VatReportResponse): void {
   const doc = new jsPDF();
@@ -25,18 +19,18 @@ export function exportReportAsPdf(report: VatReportResponse): void {
 
   // Table rows
   const bodyRows = report.groups.map((g) => [
-    g.vatRate === 0 ? '0% (Exempt)' : `${g.vatRate}%`,
-    formatAmount(g.totalNet),
-    formatAmount(g.totalVat),
-    formatAmount(g.totalGross),
+    formatVatRate(g.vatRate),
+    formatHuf(g.totalNet),
+    formatHuf(g.totalVat),
+    formatHuf(g.totalGross),
   ]);
 
   // Grand total row
   const totalsRow = [
     'TOTAL',
-    formatAmount(report.totals.totalNet),
-    formatAmount(report.totals.totalVat),
-    formatAmount(report.totals.totalGross),
+    formatHuf(report.totals.totalNet),
+    formatHuf(report.totals.totalVat),
+    formatHuf(report.totals.totalGross),
   ];
 
   autoTable(doc, {

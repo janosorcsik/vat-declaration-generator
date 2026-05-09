@@ -1,18 +1,8 @@
 import type { VatReportResponse } from '../types/report';
+import { formatHuf, formatVatRate } from '../utils/formatters';
 
 interface ReportTableProps {
   report: VatReportResponse;
-}
-
-function formatHuf(value: number): string {
-  return value.toLocaleString('hu-HU', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatVatRate(rate: number): string {
-  return rate === 0 ? '0% (Exempt)' : `${rate}%`;
 }
 
 export function ReportTable({ report }: ReportTableProps) {
