@@ -17,12 +17,15 @@ public sealed class VatCalculatorService : IVatCalculatorService
             .Select(g =>
             {
                 var totalNet = g.Sum(r => r.NetAmount);
-                var totalVat = g.Sum(r => Math.Round(r.NetAmount * r.VatRate / 100m, 2));
+                // VAT is rounded per-row using AwayFromZero (required for tax calculations).
+                // Banker's rounding (the .NET default) must not be used here.
+                var totalVat = g.Sum(r =>
+                    Math.Round(r.NetAmount * r.VatRate / 100m, 2, MidpointRounding.AwayFromZero));
                 return new VatGroup
                 {
-                    VatRate = g.Key,
-                    TotalNet = totalNet,
-                    TotalVat = totalVat,
+                    VatRate    = g.Key,
+                    TotalNet   = totalNet,
+                    TotalVat   = totalVat,
                     TotalGross = totalNet + totalVat
                 };
             })
@@ -30,8 +33,8 @@ public sealed class VatCalculatorService : IVatCalculatorService
 
         var totals = new Totals
         {
-            TotalNet = groups.Sum(g => g.TotalNet),
-            TotalVat = groups.Sum(g => g.TotalVat),
+            TotalNet   = groups.Sum(g => g.TotalNet),
+            TotalVat   = groups.Sum(g => g.TotalVat),
             TotalGross = groups.Sum(g => g.TotalGross)
         };
 

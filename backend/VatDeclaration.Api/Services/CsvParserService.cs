@@ -1,157 +1,112 @@
-using System.Globalization;
 using CsvHelper;
 using CsvHelper.Configuration;
+using System.Globalization;
+using VatDeclaration.Api.Core;
 using VatDeclaration.Api.Models;
 using VatDeclaration.Api.Validation;
 
 namespace VatDeclaration.Api.Services;
 
-public sealed class ParseResult
-{
-    public IReadOnlyList<InvoiceRow> Rows { get; init; } = [];
-    public IReadOnlyList<CsvValidationError> Errors { get; init; } = [];
-    public bool HasErrors => Errors.Count > 0;
-}
-
 public interface ICsvParserService
 {
     /// <summary>
-    /// Parses the CSV stream. Returns a ParseResult with rows on success,
-    /// or a list of validation errors on business rule violations.
-    /// Throws <see cref="InvalidCsvFormatException"/> for structural/format errors.
+    /// Parses a CSV stream and validates all rows.
+    /// Returns <see cref="Result{T}.Success"/> with the parsed rows on success,
+    /// or <see cref="Result{T}.Failure"/> with a list of validation errors on any
+    /// content problem (empty file, wrong headers, row-level errors).
     /// </summary>
-    Task<ParseResult> ParseAsync(Stream stream);
+    Task<Result<IReadOnlyList<InvoiceRow>>> ParseAsync(Stream stream);
 }
-
-public sealed class InvalidCsvFormatException(string message) : Exception(message);
 
 public sealed class CsvParserService : ICsvParserService
 {
-    public async Task<ParseResult> ParseAsync(Stream stream)
+    private readonly ICsvRowValidator _rowValidator;
+
+    public CsvParserService(ICsvRowValidator rowValidator)
+    {
+        _rowValidator = rowValidator;
+    }
+
+    public async Task<Result<IReadOnlyList<InvoiceRow>>> ParseAsync(Stream stream)
     {
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
             HasHeaderRecord = true,
             TrimOptions = TrimOptions.Trim,
+            // MissingFieldFound = null: CsvHelper won't throw on a missing column;
+            // GetField returns null which downstream validation turns into a helpful error.
             MissingFieldFound = null,
             BadDataFound = context =>
-                throw new InvalidCsvFormatException(
-                    $"Invalid CSV data at row {context.Context?.Parser?.Row}: {context.RawRecord?.Trim()}")
+                throw new InvalidOperationException(
+                    $"Malformed CSV data at line {context.Context?.Parser?.Row}: {context.RawRecord?.Trim()}")
         };
 
         using var reader = new StreamReader(stream, leaveOpen: true);
         using var csv = new CsvReader(reader, config);
 
-        // Read header and validate required columns
+        // --- Empty file check ---
         if (!await csv.ReadAsync())
         {
-            throw new InvalidCsvFormatException("The CSV file is empty.");
+            return Result<IReadOnlyList<InvoiceRow>>.Failure(
+            [
+                new CsvValidationError
+                {
+                    Row = 0,
+                    Field = "File",
+                    Message = "The CSV file is empty."
+                }
+            ]);
         }
 
         csv.ReadHeader();
 
+        // --- Header validation ---
         var headers = csv.HeaderRecord ?? [];
         if (!CsvValidationRules.AreHeadersValid(headers))
         {
-            throw new InvalidCsvFormatException(
-                $"CSV is missing required headers. Expected: {string.Join(", ", CsvValidationRules.RequiredHeaders)}. " +
-                $"Found: {string.Join(", ", headers)}");
+            return Result<IReadOnlyList<InvoiceRow>>.Failure(
+            [
+                new CsvValidationError
+                {
+                    Row = 0,
+                    Field = "File",
+                    Message = $"CSV is missing required headers. Expected: {string.Join(", ", CsvValidationRules.RequiredHeaders)}. " +
+                              $"Found: {string.Join(", ", headers)}"
+                }
+            ]);
         }
 
         var rows = new List<InvoiceRow>();
         var errors = new List<CsvValidationError>();
         var seenInvoiceNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var dataRowNumber = 1; // 1-based, excluding header
+
+        // csvLineNumber tracks the actual CSV line (1 = header, 2 = first data row, …)
+        var csvLineNumber = 1;
 
         while (await csv.ReadAsync())
         {
-            dataRowNumber++;
+            csvLineNumber++;
+
             var rawInvoiceNumber = csv.GetField("InvoiceNumber") ?? string.Empty;
-            var rawNetAmount = csv.GetField("NetAmount") ?? string.Empty;
-            var rawVatRate = csv.GetField("VATRate") ?? string.Empty;
+            var rawNetAmount     = csv.GetField("NetAmount")     ?? string.Empty;
+            var rawVatRate       = csv.GetField("VATRate")       ?? string.Empty;
 
-            var invoiceNumber = rawInvoiceNumber.Trim();
-            var rowHasError = false;
+            var rowErrors = _rowValidator.Validate(
+                csvLineNumber,
+                rawInvoiceNumber,
+                rawNetAmount,
+                rawVatRate,
+                seenInvoiceNumbers,
+                out var validRow);
 
-            // Validate InvoiceNumber
-            if (string.IsNullOrWhiteSpace(invoiceNumber))
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "InvoiceNumber",
-                    Message = "InvoiceNumber is required and cannot be empty."
-                });
-                rowHasError = true;
-            }
-            else if (seenInvoiceNumbers.Contains(invoiceNumber))
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "InvoiceNumber",
-                    Message = $"Duplicate invoice number '{invoiceNumber}'."
-                });
-                rowHasError = true;
-            }
-
-            // Validate NetAmount
-            if (!decimal.TryParse(rawNetAmount, NumberStyles.Any, CultureInfo.InvariantCulture, out var netAmount))
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "NetAmount",
-                    Message = $"NetAmount '{rawNetAmount}' is not a valid decimal number."
-                });
-                rowHasError = true;
-            }
-            else if (netAmount <= 0)
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "NetAmount",
-                    Message = $"NetAmount must be greater than zero. Got: {netAmount}."
-                });
-                rowHasError = true;
-            }
-
-            // Validate VATRate
-            if (!int.TryParse(rawVatRate, out var vatRate))
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "VATRate",
-                    Message = $"VATRate '{rawVatRate}' is not a valid integer."
-                });
-                rowHasError = true;
-            }
-            else if (!CsvValidationRules.IsValidVatRate(vatRate))
-            {
-                errors.Add(new CsvValidationError
-                {
-                    Row = dataRowNumber,
-                    Field = "VATRate",
-                    Message = $"VATRate '{vatRate}' is not a valid Hungarian VAT rate. " +
-                              $"Allowed values: {string.Join(", ", CsvValidationRules.ValidVatRates)}."
-                });
-                rowHasError = true;
-            }
-
-            if (!rowHasError)
-            {
-                seenInvoiceNumbers.Add(invoiceNumber);
-                rows.Add(new InvoiceRow
-                {
-                    InvoiceNumber = invoiceNumber,
-                    NetAmount = netAmount,
-                    VatRate = vatRate
-                });
-            }
+            if (rowErrors.Count > 0)
+                errors.AddRange(rowErrors);
+            else if (validRow is not null)
+                rows.Add(validRow);
         }
 
-        return new ParseResult { Rows = rows, Errors = errors };
+        return errors.Count > 0
+            ? Result<IReadOnlyList<InvoiceRow>>.Failure(errors)
+            : Result<IReadOnlyList<InvoiceRow>>.Success(rows);
     }
 }

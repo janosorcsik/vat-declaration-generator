@@ -1,11 +1,19 @@
+using VatDeclaration.Api.Configuration;
 using VatDeclaration.Api.Endpoints;
 using VatDeclaration.Api.Services;
+using VatDeclaration.Api.Validation;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// --- Options ---
+builder.Services.Configure<UploadOptions>(
+    builder.Configuration.GetSection(UploadOptions.SectionName));
+
 // --- Services ---
+builder.Services.AddScoped<ICsvRowValidator, CsvRowValidator>();
 builder.Services.AddScoped<ICsvParserService, CsvParserService>();
 builder.Services.AddScoped<IVatCalculatorService, VatCalculatorService>();
+builder.Services.AddScoped<IUploadFileValidator, UploadFileValidator>();
 
 // --- ProblemDetails ---
 builder.Services.AddProblemDetails();
@@ -25,15 +33,18 @@ builder.Services.AddCors(options =>
     });
 });
 
-// --- File upload size limits ---
-var maxFileSizeBytes = builder.Configuration.GetValue<long>("Upload:MaxFileSizeBytes", 5 * 1024 * 1024);
+// --- File upload size limits (single source of truth via UploadOptions) ---
+var uploadOptions = builder.Configuration
+    .GetSection(UploadOptions.SectionName)
+    .Get<UploadOptions>() ?? new UploadOptions();
+
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
 {
-    options.MultipartBodyLengthLimit = maxFileSizeBytes;
+    options.MultipartBodyLengthLimit = uploadOptions.MaxFileSizeBytes;
 });
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = maxFileSizeBytes + 4096; // small overhead for form boundary
+    options.Limits.MaxRequestBodySize = uploadOptions.MaxFileSizeBytes + 4096; // boundary overhead
 });
 
 var app = builder.Build();
